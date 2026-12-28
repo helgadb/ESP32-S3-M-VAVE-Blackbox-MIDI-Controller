@@ -28,6 +28,7 @@ extern const int OLED_HEIGHT;
 
 typedef struct {
     uint8_t data[4];
+    uint8_t release_data[4];
     char description[20];
 } midi_command_t;
 
@@ -45,6 +46,7 @@ extern int edit_byte_index;
 extern int edit_nibble_index;
 extern SSD1306_t dev;
 extern bool display_initialized;
+extern int edit_line_index; // 0 = linha 1 (press), 1 = linha 2 (release)
 extern midi_command_t edit_command;
 extern int scroll_offset;
 extern bool edit_initialized;
@@ -78,3 +80,4 @@ void draw_page_number_standby(void);
 void update_screen_by_state(void);
 void set_page_and_button(int new_page, int new_button);
 void set_page(int new_page);
+extern int active_preset_abs; // 0..79 (preset realmente selecionado por press curto)

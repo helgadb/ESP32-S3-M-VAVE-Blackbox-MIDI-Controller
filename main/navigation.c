@@ -6,6 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "power_management.h"
+#include "midi_storage.h"
 
 void init_navigation_buttons(void)
 {
@@ -76,7 +77,10 @@ void handle_navigation(void)
                 }
                 break;
             case MODE_EDIT:
-                increment_nibble(&edit_command.data[edit_byte_index], edit_nibble_index);
+                uint8_t *target = (edit_line_index == 0)
+                    ? &edit_command.data[edit_byte_index]
+                    : &edit_command.release_data[edit_byte_index];
+                increment_nibble(target, edit_nibble_index);
                 update_display_partial();
                 break;
         }
@@ -95,7 +99,10 @@ void handle_navigation(void)
                 }
                 break;
             case MODE_EDIT:
-                decrement_nibble(&edit_command.data[edit_byte_index], edit_nibble_index);
+                uint8_t *target = (edit_line_index == 0)
+                    ? &edit_command.data[edit_byte_index]
+                    : &edit_command.release_data[edit_byte_index];
+                decrement_nibble(target, edit_nibble_index);
                 update_display_partial();
                 break;
         }
@@ -106,21 +113,47 @@ void handle_navigation(void)
         switch (current_mode) {
             case MODE_NORMAL:
                 current_mode = MODE_EDIT;
+                edit_line_index = 0;
                 edit_byte_index = 0;
                 edit_nibble_index = 0;
-                int abs_index = get_absolute_button_index(current_page, current_button);
-                memcpy(edit_command.data, current_commands[abs_index].data, sizeof(edit_command.data));
+                {
+                    int abs_index = get_absolute_button_index(current_page, current_button);
+                    memcpy(edit_command.data, current_commands[abs_index].data, sizeof(edit_command.data));
+                    memcpy(edit_command.release_data, current_commands[abs_index].release_data, sizeof(edit_command.release_data));
+                }
                 edit_initialized = false;
                 update_display_partial();
                 break;
-            case MODE_EDIT:
-                if (edit_nibble_index == 0) {
-                    edit_nibble_index = 1;
-                } else {
-                    edit_nibble_index = 0;
-                    edit_byte_index = (edit_byte_index + 1) % 4;
+
+            case MODE_EDIT: {
+                uint32_t press_start_time = xTaskGetTickCount();
+                bool hold_triggered = false;
+
+                while (!gpio_get_level(BTN_STAR_GPIO)) {
+                    if ((xTaskGetTickCount() - press_start_time) > pdMS_TO_TICKS(1000)) {
+                        edit_line_index = (edit_line_index == 0) ? 1 : 0;
+                        edit_byte_index = 0;
+                        edit_nibble_index = 0;
+                        hold_triggered = true;
+                        update_display_partial();
+                        vTaskDelay(pdMS_TO_TICKS(300));
+                        break;
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(50));
                 }
-                update_display_partial();
+
+                if (!hold_triggered && (xTaskGetTickCount() - press_start_time) <= pdMS_TO_TICKS(1000)) {
+                    if (edit_nibble_index == 0) {
+                        edit_nibble_index = 1;
+                    } else {
+                        edit_nibble_index = 0;
+                        edit_byte_index = (edit_byte_index + 1) % 4;
+                    }
+                    update_display_partial();
+                }
+                break;
+            }
+            default:
                 break;
         }
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -150,7 +183,8 @@ void handle_navigation(void)
                 if ((xTaskGetTickCount() - press_start_time) <= pdMS_TO_TICKS(1000)) {
                     int abs_index = get_absolute_button_index(current_page, current_button);
                     memcpy(current_commands[abs_index].data, edit_command.data, sizeof(edit_command.data));
-                    save_midi_commands();
+                    memcpy(current_commands[abs_index].release_data, edit_command.release_data, sizeof(edit_command.release_data));
+                    save_midi_page(current_page);
                     current_mode = MODE_NORMAL;
                     edit_initialized = false;
                     update_display_partial();

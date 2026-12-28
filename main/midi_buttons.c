@@ -7,6 +7,25 @@
 #include "power_management.h"
 #include "midi_tx_router.h"
 
+static bool midi_cmd_is_enabled_release(const uint8_t *cmd)
+{
+    if (!cmd) {
+        return false;
+    }
+    if ((cmd[0] | cmd[1] | cmd[2] | cmd[3]) == 0) {
+        return false; // 00000000 -> release desativado
+    }
+    // Exige status MIDI válido no byte 1 (ignora Program Change 0xC0 no release)
+    uint8_t status = cmd[1];
+    if ((status & 0x80) == 0) {
+        return false;
+    }
+    if ((status & 0xF0) == 0xC0) {
+        return false;
+    }
+    return true;
+}
+
 void init_midi_buttons(void)
 {
     uint64_t button_mask = 0;
@@ -30,45 +49,71 @@ void button_check_task(void *arg)
 {
     init_midi_buttons();
 
-    const uint32_t DEBOUNCE_DELAY_MS = 50;      // 50ms de debounce
+    const uint32_t DEBOUNCE_DELAY_MS = 50;
+    const uint32_t POST_HOLD_COOLDOWN_MS = 200;
     const uint32_t LONG_PRESS_MS_WITH_DEBOUNCE = LONG_PRESS_MS + DEBOUNCE_DELAY_MS;
-    
-    // Variável de estado local para rastrear se o afinador está ativo
+
+    static bool debounced_state[BUTTONS_PER_PAGE] = {
+        true, true, true, true, true, true, true, true, true, true
+    };
+    static uint8_t stable_count[BUTTONS_PER_PAGE] = {0};
+    static uint32_t hold_cooldown_until_ms[BUTTONS_PER_PAGE] = {0};
     static bool in_tuner_mode = false;
-    
+
     while (1) {
         uint32_t current_time_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-        
+
         for (int i = 0; i < BUTTONS_PER_PAGE; i++) {
-            bool current_state = gpio_get_level(button_gpios[i]);
-            
+            bool raw_state = gpio_get_level(button_gpios[i]);
+
+            // Debounce por estabilidade (exige 4 leituras iguais = ~40ms)
+            if (raw_state == debounced_state[i]) {
+                stable_count[i] = 0;
+            } else {
+                stable_count[i]++;
+                if (stable_count[i] < 4) {
+                    last_button_states[i] = debounced_state[i];
+                    continue;
+                }
+                stable_count[i] = 0;
+            }
+
+            bool current_state = raw_state;
+
+            // Ignora glitches logo após soltar um HOLD
+            if (current_time_ms < hold_cooldown_until_ms[i]) {
+                debounced_state[i] = current_state;
+                last_button_states[i] = current_state;
+                continue;
+            }
+
             // ===============================================
-            // DETECTAR BORDA DE DESCIDA (botão pressionado)
+            // BORDA DE DESCIDA (apenas marca início)
             // ===============================================
-            if (last_button_states[i] && !current_state) {
-                if ((current_time_ms - button_press_start_ms[i]) >= DEBOUNCE_DELAY_MS) {
-                    button_press_start_ms[i] = current_time_ms;
-                    long_press_triggered[i] = false;
-                    
-                    update_cpu_activity_time();
-                    if (cpu_power_save_mode) {
-                        set_cpu_full_performance_mode();
-                    }
+            if (debounced_state[i] && !current_state) {
+                button_press_start_ms[i] = current_time_ms;
+                long_press_triggered[i] = false;
+
+                update_cpu_activity_time();
+                if (cpu_power_save_mode) {
+                    set_cpu_full_performance_mode();
                 }
             }
-            
+
             // ===============================================
-            // DETECTAR BORDA DE SUBIDA (botão liberado - Toque Curto)
+            // BORDA DE SUBIDA (Toque Curto -> press + release)
             // ===============================================
-            if (!last_button_states[i] && current_state) {
+            if (!debounced_state[i] && current_state) {
                 uint32_t press_duration = current_time_ms - button_press_start_ms[i];
-                uint32_t actual_duration = (press_duration > DEBOUNCE_DELAY_MS) ? 
-                                           (press_duration - DEBOUNCE_DELAY_MS) : 0;
-                
-                if (actual_duration < LONG_PRESS_MS && !long_press_triggered[i]) {
+
+                if (long_press_triggered[i]) {
+                    // Veio de HOLD: absorve a soltura e aplica cooldown
+                    hold_cooldown_until_ms[i] = current_time_ms + POST_HOLD_COOLDOWN_MS;
+                } else if (press_duration >= DEBOUNCE_DELAY_MS &&
+                           press_duration < LONG_PRESS_MS_WITH_DEBOUNCE) {
                     extern void battery_restore_normal_screen(void);
                     battery_restore_normal_screen();
-                    
+
                     if (current_mode == MODE_NORMAL) {
                         if (current_button != i) {
                             current_button = i;
@@ -81,132 +126,129 @@ void button_check_task(void *arg)
                         if (display_on) {
                             update_display_partial();
                         }
-                    }
-                    
-                    // Enviar comando MIDI ou Navegar (Toque Curto)
-                    if (current_page < 8) {
-                        // Páginas de Presets (0 a 7): envia comando MIDI do Preset
+
                         int absolute_index = get_absolute_button_index(current_page, i);
-                        midi_tx_router_send(current_commands[absolute_index].data, 
-                                            sizeof(current_commands[absolute_index].data));
-                    } else {
-                        // Páginas de Effect Change (8 a 87)
-                        int preset_abs_idx = current_page - 8;
-                        int absolute_index = get_absolute_button_index(current_page, i);
-                        
-                        if (i == 8) { 
-                            // Botão 9 (Toque curto): Descer para o preset imediatamente anterior
-                            if (preset_abs_idx > 0) {
-                                int target_preset_idx = preset_abs_idx - 1;
-                                set_page(8 + target_preset_idx);
-                                midi_tx_router_send(current_commands[target_preset_idx].data, 
-                                                    sizeof(current_commands[target_preset_idx].data));
+
+                        if (current_page < 8) {
+                            const uint8_t *press = current_commands[absolute_index].data;
+                            const uint8_t *rel   = current_commands[absolute_index].release_data;
+
+                            // Marca este botão como o preset ativo real apenas no press curto
+                            active_preset_abs = absolute_index;
+
+                            if (press[0] || press[1] || press[2] || press[3]) {
+                                midi_tx_router_send((uint8_t *)press, 4);
                             }
-                        } else if (i == 9) { 
-                            // Botão 10 (Toque curto): Subir para o preset imediatamente posterior
-                            if (preset_abs_idx < 79) {
-                                int target_preset_idx = preset_abs_idx + 1;
-                                set_page(8 + target_preset_idx);
-                                midi_tx_router_send(current_commands[target_preset_idx].data, 
-                                                    sizeof(current_commands[target_preset_idx].data));
+                            if (midi_cmd_is_enabled_release(rel)) {
+                                midi_tx_router_send((uint8_t *)rel, 4);
                             }
                         } else {
-                            // Botões 1 a 8 (inclui Botão 4 = Tap MOD e Botão 5 = Tap DLY):
-                            // envia o comando MIDI cadastrado na NVS
-                            midi_tx_router_send(current_commands[absolute_index].data, 
-                                                sizeof(current_commands[absolute_index].data));
+                            int preset_abs_idx = current_page - 8;
+
+                            if (i == 8 && preset_abs_idx > 0) {
+                                int target_preset_idx = preset_abs_idx - 1;
+                                active_preset_abs = target_preset_idx;
+                                set_page(8 + target_preset_idx);
+                                const uint8_t *press = current_commands[target_preset_idx].data;
+                                const uint8_t *rel   = current_commands[target_preset_idx].release_data;
+                                if (press[0] || press[1] || press[2] || press[3]) midi_tx_router_send((uint8_t *)press, 4);
+                                if (rel[0] || rel[1] || rel[2] || rel[3]) midi_tx_router_send((uint8_t *)rel, 4);
+                            } else if (i == 9 && preset_abs_idx < 79) {
+                                int target_preset_idx = preset_abs_idx + 1;
+                                active_preset_abs = target_preset_idx;
+                                set_page(8 + target_preset_idx);
+                                const uint8_t *press = current_commands[target_preset_idx].data;
+                                const uint8_t *rel   = current_commands[target_preset_idx].release_data;
+                                if (press[0] || press[1] || press[2] || press[3]) midi_tx_router_send((uint8_t *)press, 4);
+                                if (rel[0] || rel[1] || rel[2] || rel[3]) midi_tx_router_send((uint8_t *)rel, 4);
+                            } else if (i != 8 && i != 9) {
+                                const uint8_t *press = current_commands[absolute_index].data;
+                                const uint8_t *rel   = current_commands[absolute_index].release_data;
+                                if (press[0] || press[1] || press[2] || press[3]) midi_tx_router_send((uint8_t *)press, 4);
+                                if (rel[0] || rel[1] || rel[2] || rel[3]) midi_tx_router_send((uint8_t *)rel, 4);
+                            }
                         }
                     }
                 }
-                
+
                 long_press_triggered[i] = false;
                 button_press_start_ms[i] = 0;
             }
-            
+
             // ===============================================
-            // VERIFICAR PRESSIONAMENTO LONGO (> 500ms)
+            // PRESSIONAMENTO LONGO (> 500ms)
             // ===============================================
-            if (!last_button_states[i] && !current_state && !long_press_triggered[i]) {
+            if (!debounced_state[i] && !current_state && !long_press_triggered[i]) {
                 uint32_t press_duration = current_time_ms - button_press_start_ms[i];
-                
+
                 if (press_duration >= LONG_PRESS_MS_WITH_DEBOUNCE) {
                     long_press_triggered[i] = true;
                     last_cpu_activity_time = xTaskGetTickCount();
-                    
+
                     if (current_mode == MODE_NORMAL) {
                         if (i == 4) {
-                            // Botão 5 (Toque longo): Alterna estado do AFINADOR (Ligar/Desligar)
                             if (!in_tuner_mode) {
-                                uint8_t tuner_on[4] = {0x0B, 0xB0, 0x1C, 0x7F}; // CC 28, Valor 127 (Ligar)
+                                uint8_t tuner_on[4] = {0x0B, 0xB0, 0x1C, 0x7F};
                                 midi_tx_router_send(tuner_on, sizeof(tuner_on));
                                 in_tuner_mode = true;
                             } else {
-                                uint8_t tuner_off[4] = {0x0B, 0xB0, 0x1C, 0x00}; // CC 28, Valor 0 (Desligar)
+                                uint8_t tuner_off[4] = {0x0B, 0xB0, 0x1C, 0x00};
                                 midi_tx_router_send(tuner_off, sizeof(tuner_off));
                                 in_tuner_mode = false;
                             }
+                        } else if (current_page < 8) {
+                            int target_page = -1;
+                            switch (i) {
+                                case 0: target_page = 0; break;
+                                case 1: target_page = 1; break;
+                                case 2: target_page = 2; break;
+                                case 3: target_page = 3; break;
+                                case 5: target_page = 4; break;
+                                case 6: target_page = 5; break;
+                                case 7: target_page = 6; break;
+                                case 8: target_page = 7; break;
+                                case 9: {
+                                    int preset_abs_idx = active_preset_abs;
+                                    if (preset_abs_idx < 0) preset_abs_idx = 0;
+                                    if (preset_abs_idx > 79) preset_abs_idx = 79;
+                                    set_page(8 + preset_abs_idx);
+                                    break;
+                                }
+                                default: break;
+                            }
+
+                            if (target_page != -1) {
+                                set_page_and_button(target_page, current_button);
+                            }
+                        } else if (i == 9) {
+                            int preset_abs_idx = current_page - 8;
+                            active_preset_abs = preset_abs_idx;
+                            set_page_and_button(preset_abs_idx / 10, preset_abs_idx % 10);
                         } else {
-                            // Demais botões em Long Press (Navegação unificada para todas as páginas)
-                            if (current_page < 8) {
-                                // Mapeamento de Long Press nas Páginas de Presets (0 a 7)
-                                int target_page = -1;
-                                switch (i) {
-                                    case 0: target_page = 0; break; // Botão 1 -> Página 0
-                                    case 1: target_page = 1; break; // Botão 2 -> Página 1
-                                    case 2: target_page = 2; break; // Botão 3 -> Página 2
-                                    case 3: target_page = 3; break; // Botão 4 -> Página 3
-                                    case 5: target_page = 4; break; // Botão 6 -> Página 4
-                                    case 6: target_page = 5; break; // Botão 7 -> Página 5
-                                    case 7: target_page = 6; break; // Botão 8 -> Página 6
-                                    case 8: target_page = 7; break; // Botão 9 -> Página 7
-                                    case 9: {
-                                        // Botão 10 (Long Press): Entra no Effect Change do preset atual
-                                        int preset_abs_idx = current_page * BUTTONS_PER_PAGE + current_button;
-                                        set_page(8 + preset_abs_idx);
-                                        break;
-                                    }
-                                    default: break;
-                                }
-                                
-                                if (target_page != -1) {
-                                    set_page(target_page);
-                                }
-                            } else {
-                                // Mapeamento de Long Press nas Páginas de Effect Change (8 a 87)
-                                if (i == 9) {
-                                    // Botão 10 (Long Press): SAIR (volta para a página de presets correspondente)
-                                    int preset_abs_idx = current_page - 8;
-                                    int target_preset_page = preset_abs_idx / 10;
-                                    int target_button = preset_abs_idx % 10;
-                                    set_page_and_button(target_preset_page, target_button);
-                                } else {
-                                    // Para os botões 1 a 4 e 6 a 9 na tela de efeito, 
-                                    // você pode mapear páginas por long press se desejar o comportamento igual:
-                                    int target_page = -1;
-                                    switch (i) {
-                                        case 0: target_page = 0; break;
-                                        case 1: target_page = 1; break;
-                                        case 2: target_page = 2; break;
-                                        case 3: target_page = 3; break;
-                                        case 5: target_page = 4; break;
-                                        case 6: target_page = 5; break;
-                                        case 7: target_page = 6; break;
-                                        case 8: target_page = 7; break;
-                                        default: break;
-                                    }
-                                    if (target_page != -1) {
-                                        set_page(target_page);
-                                    }
-                                }
+                            int target_page = -1;
+                            switch (i) {
+                                case 0: target_page = 0; break;
+                                case 1: target_page = 1; break;
+                                case 2: target_page = 2; break;
+                                case 3: target_page = 3; break;
+                                case 5: target_page = 4; break;
+                                case 6: target_page = 5; break;
+                                case 7: target_page = 6; break;
+                                case 8: target_page = 7; break;
+                                default: break;
+                            }
+                            if (target_page != -1) {
+                                set_page_and_button(target_page, current_button);
                             }
                         }
                     }
                 }
             }
-            
+
+            debounced_state[i] = current_state;
             last_button_states[i] = current_state;
         }
-        
+
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

@@ -8,28 +8,38 @@
 bool midi_device_send(const uint8_t *data, size_t length)
 {
     if (!data || length == 0) {
-        //ESP_LOGW(TAG, "Empty MIDI message ignored");
+        return false;
+    }
+    if (length == 4 && (data[0] | data[1] | data[2] | data[3]) == 0) {
         return false;
     }
 
     if (!tud_midi_mounted()) {
-        //ESP_LOGW(TAG, "tud_midi_mounted() = false");
         return false;
     }
 
-    // Envia pacote MIDI USB
-    uint32_t written = tud_midi_stream_write(0, data, length);
+    // Caso 1: já é um pacote USB-MIDI de 4 bytes (CIN no byte 0, status no byte 1)
+    if (length == 4 && (data[1] & 0x80) != 0) {
+        uint8_t pkt[4] = { data[0], data[1], data[2], data[3] };
+        uint8_t status_type = data[1] & 0xF0;
 
-    if (written != length) {
-        //ESP_LOGW(TAG, "TinyUSB wrote only %lu of %u bytes", written, length);
-        return false;
+        // Normaliza tamanho útil para evitar lixo no byte 3 de PC (0xC0)
+        if (status_type == 0xC0 || status_type == 0xD0) {
+            pkt[0] = (data[0] & 0xF0) | 0x0C;
+            pkt[3] = 0x00;
+        }
+        return tud_midi_packet_write(pkt);
     }
-/*
-    ESP_LOGI(TAG, "DEVICE MIDI TX OK (%u bytes): %02X %02X %02X",
-             length,
-             data[0],
-             (length > 1 ? data[1] : 0),
-             (length > 2 ? data[2] : 0));
-*/
-    return true;
+
+    // Caso 2: stream MIDI bruto (2 ou 3 bytes conforme status)
+    uint8_t status = data[0];
+    size_t msg_len = length;
+    if ((status & 0xF0) == 0xC0 || (status & 0xF0) == 0xD0) {
+        msg_len = (length >= 2) ? 2 : length;
+    } else if ((status & 0x80) != 0 && length > 3) {
+        msg_len = 3;
+    }
+
+    uint32_t written = tud_midi_stream_write(0, data, msg_len);
+    return (written == msg_len);
 }

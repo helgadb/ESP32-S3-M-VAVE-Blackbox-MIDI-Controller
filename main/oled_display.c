@@ -58,6 +58,32 @@ void init_oled(void)
     update_display_partial();
 }
 
+static void format_cmd_row(char *out, char tag, const uint8_t *cmd,
+                           bool active, int byte_idx, int nibble_idx)
+{
+    char *p = out;
+    *p++ = active ? '>' : ' ';
+    *p++ = tag; // 'P' (1-Press) ou 'R' (2-Release)
+    *p++ = ':';
+
+    for (int b = 0; b < 4; b++) {
+        uint8_t hi = "0123456789ABCDEF"[cmd[b] >> 4];
+        uint8_t lo = "0123456789ABCDEF"[cmd[b] & 0x0F];
+
+        if (active && b == byte_idx) {
+            if (nibble_idx == 0) {
+                *p++ = '['; *p++ = hi; *p++ = ']'; *p++ = lo;
+            } else {
+                *p++ = hi; *p++ = '['; *p++ = lo; *p++ = ']';
+            }
+        } else {
+            *p++ = hi; *p++ = lo;
+        }
+    }
+    while (p < out + 16) *p++ = ' ';
+    out[16] = '\0';
+}
+
 void update_display_partial(void)
 {
     if (!display_on) return;
@@ -134,57 +160,46 @@ void update_display_partial(void)
         case MODE_EDIT:
         {
             if (!edit_initialized) {
-                int absolute_btn = get_absolute_button_index(current_page, current_button);
-                int btn_num = absolute_btn + 1;
-                
                 char title[17];
-                int pos = 0;
-                title[pos++] = 'V';
-                if (btn_num >= 10) {
-                    title[pos++] = '0' + (btn_num / 10);
-                    title[pos++] = '0' + (btn_num % 10);
+                memset(title, ' ', 16);
+                title[16] = '\0';
+
+                char tmp[32];
+                int btn_num = current_button + 1;
+                if (btn_num < 1) btn_num = 1;
+                if (btn_num > 99) btn_num = 99;
+
+                if (current_page < 8) {
+                    int pg = (current_page < 0) ? 0 : current_page;
+                    snprintf(tmp, sizeof(tmp), "B%02d Pg%d/7", btn_num, pg);
                 } else {
-                    title[pos++] = '0' + btn_num;
-                    title[pos++] = ' ';
+                    int preset_num = (current_page - 8) + 1;
+                    if (preset_num < 1) preset_num = 1;
+                    if (preset_num > 80) preset_num = 80;
+                    snprintf(tmp, sizeof(tmp), "Ef%02d B%02d", preset_num, btn_num);
                 }
-                title[pos++] = ' ';
-                title[pos++] = 'P';
-                title[pos++] = 'g';
-                title[pos++] = '0' + current_page;
-                title[pos++] = '/';
-                title[pos++] = '7';
-                title[pos] = '\0';
-                
+
+                size_t len = strlen(tmp);
+                if (len > 16) len = 16;
+                memcpy(title, tmp, len);
+
                 ssd1306_display_text(&dev, 0, title, 16, false);
                 ssd1306_display_text(&dev, 1, "----------------", 16, false);
-                ssd1306_display_text(&dev, 5, "Up/Dn:Change   ", 16, false);
-                ssd1306_display_text(&dev, 6, "*:Next #:Save  ", 16, false);
-                ssd1306_display_text(&dev, 7, "Hold#:Cancel   ", 16, false);
-                edit_initialized = true;
-                ssd1306_display_text(&dev, 2, "                ", 16, false);
-                ssd1306_display_text(&dev, 3, "                ", 16, false);
                 ssd1306_display_text(&dev, 4, "                ", 16, false);
+                ssd1306_display_text(&dev, 5, "Up/Dn:Change    ", 16, false);
+                ssd1306_display_text(&dev, 6, "*:Nxt H*:Ln #:Sv", 16, false);
+                ssd1306_display_text(&dev, 7, "Hold#:Cancel    ", 16, false);
+                edit_initialized = true;
             }
 
-            char display_line[17];
-            char *ptr = display_line;
-            for (int byte_idx = 0; byte_idx < 4; byte_idx++) {
-                uint8_t byte = edit_command.data[byte_idx];
-                char nibble_high = "0123456789ABCDEF"[byte >> 4];
-                char nibble_low = "0123456789ABCDEF"[byte & 0x0F];
-                if (byte_idx == edit_byte_index) {
-                    if (edit_nibble_index == 0) {
-                        *ptr++ = '['; *ptr++ = nibble_high; *ptr++ = ']'; *ptr++ = nibble_low;
-                    } else {
-                        *ptr++ = nibble_high; *ptr++ = '['; *ptr++ = nibble_low; *ptr++ = ']';
-                    }
-                } else {
-                    *ptr++ = nibble_high; *ptr++ = nibble_low;
-                }
-            }
-            *ptr = '\0';
-            ssd1306_display_text(&dev, 3, display_line, 16, false);
-            ssd1306_display_text(&dev, 4, "                ", 16, false);
+            char row1[17], row2[17];
+            format_cmd_row(row1, 'P', edit_command.data,
+                           edit_line_index == 0, edit_byte_index, edit_nibble_index);
+            format_cmd_row(row2, 'R', edit_command.release_data,
+                           edit_line_index == 1, edit_byte_index, edit_nibble_index);
+
+            ssd1306_display_text(&dev, 2, row1, 16, false);
+            ssd1306_display_text(&dev, 3, row2, 16, false);
             break;
         }
     }

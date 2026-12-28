@@ -24,6 +24,8 @@ const int OLED_HEIGHT = 64;
 
 midi_command_t current_commands[TOTAL_BUTTONS];
 
+int active_preset_abs = 0;
+int edit_line_index = 0;
 int current_page = 0;
 int current_button = 0;
 menu_mode_t current_mode = MODE_NORMAL;

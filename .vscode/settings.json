@@ -5,7 +5,7 @@
   "idf.openOcdConfigs": [
     "board/esp32s3-builtin.cfg"
   ],
-  "idf.portWin": "COM3",
+  "idf.portWin": "COM4",
   "idf.toolsPathWin": "C:\\Users\\Helga\\.espressif",
   "idf.customExtraVars": {
     "IDF_TARGET": "esp32s3"
@@ -17,11 +17,13 @@
     "--compile-commands-dir=c:\\Users\\Helga\\VSCode\\blackbox\\build"
   ],
   "idf.flashType": "UART",
-  "idf.monitorPort": "COM3",
+  "idf.monitorPort": "COM4",
   "files.associations": {
     "stdbool.h": "c",
     "esp_log.h": "c",
     "semphr.h": "c",
     "midi_device_tx.h": "c"
-  }
+  },
+  "idf.currentSetup": "C:\\Users\\Helga\\esp\\v5.5.1\\esp-idf",
+  "idf.port": "COM4"
 }

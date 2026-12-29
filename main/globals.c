@@ -24,6 +24,7 @@ const int OLED_HEIGHT = 64;
 
 midi_command_t current_commands[TOTAL_BUTTONS];
 
+int edit_target_slot = 0;
 int active_preset_abs = 0;
 int edit_line_index = 0;
 int current_page = 0;
@@ -50,6 +51,17 @@ uint32_t last_cpu_activity_time = 0;
 uint32_t last_display_activity_time = 0;
 bool display_on = true;
 bool cpu_power_save_mode = false;
+
+edit_screen_t edit_screen = EDIT_SCREEN_MENU;
+int edit_menu_selection = 0;
+int edit_target_is_release = 0;
+int edit_field_line = 0;
+midi_field_edit_t edit_fields = {
+    .type = FIELD_CMD_OFF,
+    .channel = 1,
+    .number = 0,
+    .value = 0
+};
 
 void init_button_states(void) {
     for (int i = 0; i < BUTTONS_PER_PAGE; i++) {

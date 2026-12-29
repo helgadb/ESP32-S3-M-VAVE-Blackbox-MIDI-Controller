@@ -12,6 +12,9 @@ usb_operation_mode_t current_usb_mode = USB_MODE_HOST;
 
 bool midi_tx_router_send(const uint8_t *data, size_t length)
 {
+    if (length == 4 && data[0] == 0xFF) {
+        return false;
+    }
     if (!data || length == 0) {
         //ESP_LOGW(TAG, "Ignored empty MIDI message");
         return false;

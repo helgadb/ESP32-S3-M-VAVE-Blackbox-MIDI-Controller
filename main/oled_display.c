@@ -153,7 +153,11 @@ void update_display_partial(void)
                     ssd1306_display_text(&dev, 2 + i, "                ", 16, false);
                 }
             }
-            ssd1306_display_text(&dev, 7, "*Edit", 5, false);
+            char footer[17];
+            const char *mode_tag = (current_usb_mode == USB_MODE_DEVICE) ? "DEV" : "HST";
+            snprintf(footer, sizeof(footer), "*Edit       %s", mode_tag);
+            footer[16] = '\0';
+            ssd1306_display_text(&dev, 7, footer, 16, false);
             break;
         }
 
@@ -161,13 +165,13 @@ void update_display_partial(void)
         {
             if (!edit_initialized) {
                 char title[17];
-                memset(title, ' ', 16);
-                title[16] = '\0';
-
                 char tmp[32];
                 int btn_num = current_button + 1;
                 if (btn_num < 1) btn_num = 1;
                 if (btn_num > 99) btn_num = 99;
+
+                memset(title, ' ', 16);
+                title[16] = '\0';
 
                 if (current_page < 8) {
                     int pg = (current_page < 0) ? 0 : current_page;
@@ -178,28 +182,59 @@ void update_display_partial(void)
                     if (preset_num > 80) preset_num = 80;
                     snprintf(tmp, sizeof(tmp), "Ef%02d B%02d", preset_num, btn_num);
                 }
-
                 size_t len = strlen(tmp);
                 if (len > 16) len = 16;
                 memcpy(title, tmp, len);
 
                 ssd1306_display_text(&dev, 0, title, 16, false);
                 ssd1306_display_text(&dev, 1, "----------------", 16, false);
-                ssd1306_display_text(&dev, 4, "                ", 16, false);
-                ssd1306_display_text(&dev, 5, "Up/Dn:Change    ", 16, false);
-                ssd1306_display_text(&dev, 6, "*:Nxt H*:Ln #:Sv", 16, false);
-                ssd1306_display_text(&dev, 7, "Hold#:Cancel    ", 16, false);
+
+                if (edit_screen == EDIT_SCREEN_MENU) {                    
+                    ssd1306_display_text(&dev, 6, "Up/Dn:Select    ", 16, false);
+                    ssd1306_display_text(&dev, 7, "*:Enter #:Back  ", 16, false);                    
+                } else if (edit_screen == EDIT_SCREEN_FIELD_4LINE) {
+                    ssd1306_display_text(&dev, 6, "*:Line #:Save   ", 16, false);
+                    ssd1306_display_text(&dev, 7, "Hold#:Cancel    ", 16, false);
+                } else {
+                    ssd1306_display_text(&dev, 4, "                ", 16, false);
+                    ssd1306_display_text(&dev, 5, "Up/Dn:Change    ", 16, false);
+                    ssd1306_display_text(&dev, 6, "*:Nxt H*:Ln #:Sv", 16, false);
+                    ssd1306_display_text(&dev, 7, "Hold#:Cancel    ", 16, false);
+                }
                 edit_initialized = true;
             }
 
-            char row1[17], row2[17];
-            format_cmd_row(row1, 'P', edit_command.data,
-                           edit_line_index == 0, edit_byte_index, edit_nibble_index);
-            format_cmd_row(row2, 'R', edit_command.release_data,
-                           edit_line_index == 1, edit_byte_index, edit_nibble_index);
-
-            ssd1306_display_text(&dev, 2, row1, 16, false);
-            ssd1306_display_text(&dev, 3, row2, 16, false);
+            if (edit_screen == EDIT_SCREEN_MENU) {
+                const char *labels[4] = { "PRESS     ", "RELEASE   ", "LONG PRESS", "RAW       " };
+                for (int m = 0; m < 4; m++) {
+                    char line[32];
+                    snprintf(line, sizeof(line), "%c %-14s", (edit_menu_selection == m) ? '>' : ' ', labels[m]);
+                    line[16] = '\0';
+                    ssd1306_display_text(&dev, 2 + m, line, 16, false);
+                }
+            } else if (edit_screen == EDIT_SCREEN_FIELD_4LINE) {
+                const char *type_str = (edit_fields.type == FIELD_CMD_OFF)     ? "OFF" :
+                                    (edit_fields.type == FIELD_CMD_PC)      ? "PC " :
+                                    (edit_fields.type == FIELD_CMD_CC)      ? "CC " : "DEF";
+                char l0[32], l1[32], l2[32], l3[32];
+                snprintf(l0, sizeof(l0), "%cTIPO: %-9s", (edit_field_line == 0) ? '>' : ' ', type_str);
+                snprintf(l1, sizeof(l1), "%cCH  : %02d      ", (edit_field_line == 1) ? '>' : ' ', edit_fields.channel);
+                snprintf(l2, sizeof(l2), "%cNUM : %03d     ", (edit_field_line == 2) ? '>' : ' ', edit_fields.number);
+                snprintf(l3, sizeof(l3), "%cVAL : %03d     ", (edit_field_line == 3) ? '>' : ' ', edit_fields.value);
+                l0[16] = l1[16] = l2[16] = l3[16] = '\0';
+                ssd1306_display_text(&dev, 2, l0, 16, false);
+                ssd1306_display_text(&dev, 3, l1, 16, false);
+                ssd1306_display_text(&dev, 4, l2, 16, false);
+                ssd1306_display_text(&dev, 5, l3, 16, false);
+            } else {
+                char row1[17], row2[17], row3[17];
+                format_cmd_row(row1, 'P', edit_command.data, edit_line_index == 0, edit_byte_index, edit_nibble_index);
+                format_cmd_row(row2, 'R', edit_command.release_data, edit_line_index == 1, edit_byte_index, edit_nibble_index);
+                format_cmd_row(row3, 'L', edit_command.long_press_data, edit_line_index == 2, edit_byte_index, edit_nibble_index);
+                ssd1306_display_text(&dev, 2, row1, 16, false);
+                ssd1306_display_text(&dev, 3, row2, 16, false);
+                ssd1306_display_text(&dev, 4, row3, 16, false);
+            }
             break;
         }
     }

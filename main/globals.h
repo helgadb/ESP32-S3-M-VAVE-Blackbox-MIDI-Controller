@@ -29,6 +29,7 @@ extern const int OLED_HEIGHT;
 typedef struct {
     uint8_t data[4];
     uint8_t release_data[4];
+    uint8_t long_press_data[4];
     char description[20];
 } midi_command_t;
 
@@ -36,6 +37,26 @@ typedef enum {
     MODE_NORMAL,
     MODE_EDIT
 } menu_mode_t;
+
+typedef enum {
+    EDIT_SCREEN_MENU = 0,     // Submenu: PRESS, RELEASE, LONG PRESS, RAW
+    EDIT_SCREEN_FIELD_4LINE,  // 4 linhas: Tipo, Canal, Num, Val
+    EDIT_SCREEN_RAW           // Edição hexadecimal original (P/R/L + nibbles)
+} edit_screen_t;
+
+typedef enum {
+    FIELD_CMD_OFF = 0,
+    FIELD_CMD_PC,
+    FIELD_CMD_CC,
+    FIELD_CMD_DEFAULT
+} field_cmd_type_t;
+
+typedef struct {
+    field_cmd_type_t type;
+    uint8_t channel; // 1..16
+    uint8_t number;  // 0..127
+    uint8_t value;   // 0..127
+} midi_field_edit_t;
 
 extern midi_command_t current_commands[TOTAL_BUTTONS];
 
@@ -65,6 +86,12 @@ extern uint32_t last_display_activity_time;
 extern bool display_on;
 extern bool cpu_power_save_mode;
 extern uint8_t g_battery_percent;
+
+extern edit_screen_t edit_screen;
+extern int edit_menu_selection;      // 0 = PRESS, 1 = RELEASE, 2 = RAW
+extern int edit_target_slot; // 0 = data (press), 1 = release_data, 2 = long_press_data
+extern int edit_field_line;          // 0 = Tipo, 1 = Canal, 2 = Num, 3 = Val
+extern midi_field_edit_t edit_fields;
 
 void update_display_partial(void);
 void save_midi_commands(void);

@@ -7,6 +7,9 @@
 
 bool midi_device_send(const uint8_t *data, size_t length)
 {
+    if (length == 4 && data[0] == 0xFF) {
+        return false;
+    }
     if (!data || length == 0) {
         return false;
     }

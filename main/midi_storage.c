@@ -37,36 +37,36 @@ static void set_default_command(int btn, uint8_t *data, uint8_t *release_data) {
         release_data[3] = 0x00;
 
         switch (eff_btn_in_page) {
-            case 0: // Botão 1: CC0 (FX)
-                data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x00; data[3] = 0x00;
-                break;
-            case 1: // Botão 2: CC2 (MOD)
-                data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x02; data[3] = 0x00;
-                break;
-            case 2: // Botão 3: CC3 (DLY)
-                data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x03; data[3] = 0x00;
-                break;
-            case 3: // Botão 4: TAP TEMPO MOD (CC 40)
-                data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x28; data[3] = 0x7F;
-                break;
-            case 4: // Botão 5: TAP TEMPO DLY (CC 41)
-                data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x29; data[3] = 0x7F;
-                break;
-            case 5: // Botão 6: CC4 (REV)
-                data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x04; data[3] = 0x00;
-                break;
-            case 6: // Botão 7: CC1 (AMP)
-                data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x01; data[3] = 0x00;
-                break;
-            case 7: // Botão 8: CC5 (CAB)
-                data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x05; data[3] = 0x00;
-                break;
-            case 8: // Botão 9: Preset Anterior (Navegação interna)
-            case 9: // Botão 10: Preset Posterior (Navegação interna)
+            case 0: data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x00; data[3] = 0x00; break;
+            case 1: data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x02; data[3] = 0x00; break;
+            case 2: data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x03; data[3] = 0x00; break;
+            case 3: data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x28; data[3] = 0x7F; break;
+            case 4: data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x29; data[3] = 0x7F; break;
+            case 5: data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x04; data[3] = 0x00; break;
+            case 6: data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x01; data[3] = 0x00; break;
+            case 7: data[0] = 0x0B; data[1] = 0xB0; data[2] = 0x05; data[3] = 0x00; break;
+            case 8:
+            case 9:
             default:
-                data[0] = 0x00; data[1] = 0x00; data[2] = 0x00; data[3] = 0x00;
-                break;
+                data[0] = 0x00; data[1] = 0x00; data[2] = 0x00; data[3] = 0x00; break;
         }
+    }
+
+    int btn_in_page = btn % BUTTONS_PER_PAGE;
+    bool use_default_lp = (btn < 80) || (btn_in_page == 9);
+
+    if (use_default_lp) {
+        // DEF (FF 00 00 00)
+        current_commands[btn].long_press_data[0] = 0xFF;
+        current_commands[btn].long_press_data[1] = 0x00;
+        current_commands[btn].long_press_data[2] = 0x00;
+        current_commands[btn].long_press_data[3] = 0x00;
+    } else {
+        // OFF (00 00 00 00)
+        current_commands[btn].long_press_data[0] = 0x00;
+        current_commands[btn].long_press_data[1] = 0x00;
+        current_commands[btn].long_press_data[2] = 0x00;
+        current_commands[btn].long_press_data[3] = 0x00;
     }
 }
 
